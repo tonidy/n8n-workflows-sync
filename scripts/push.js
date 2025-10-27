@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 
-import axios from 'axios';
 import dotenv from 'dotenv';
 import path from 'path';
 import fs from 'fs-extra';
 import slugify from 'slugify';
+import { createApiClient } from './utils/api.js';
 
 // Load environment variables from .env file
 dotenv.config();
@@ -24,12 +24,7 @@ if (!workflowName) {
 }
 
 // Set up API client with auth header
-const apiClient = axios.create({
-  baseURL: process.env.N8N_API_URL,
-  headers: {
-    'X-N8N-API-KEY': process.env.N8N_API_KEY,
-  },
-});
+const apiClient = createApiClient(process.env.N8N_API_URL, process.env.N8N_API_KEY);
 
 /**
  * Removes read-only properties from workflow data before API request
@@ -73,7 +68,8 @@ async function createWorkflowInN8n(workflowData) {
     // Clean workflow data before sending
     const cleanedData = cleanWorkflowData(workflowData);
     const response = await apiClient.post('/workflows', cleanedData);
-    return response.data;
+    const { data } = response;
+    return data?.data ?? data;
   } catch (error) {
     console.error('Error creating workflow:', error.message);
     if (error.response) {
@@ -94,7 +90,8 @@ async function updateWorkflowInN8n(id, workflowData) {
     // Clean workflow data before sending
     const cleanedData = cleanWorkflowData(workflowData);
     const response = await apiClient.put(`/workflows/${id}`, cleanedData);
-    return response.data;
+    const { data } = response;
+    return data?.data ?? data;
   } catch (error) {
     console.error('Error updating workflow:', error.message);
     if (error.response) {

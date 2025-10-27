@@ -5,6 +5,7 @@ import dotenv from 'dotenv';
 import path from 'path';
 import fs from 'fs-extra';
 import slugify from 'slugify';
+import { createApiClient, resolveApiBaseUrl } from './utils/api.js';
 
 // Load environment variables from .env file
 dotenv.config();
@@ -24,12 +25,7 @@ if (!workflowIdentifier) {
 }
 
 // Set up API client with auth header
-const apiClient = axios.create({
-  baseURL: process.env.N8N_API_URL,
-  headers: {
-    'X-N8N-API-KEY': process.env.N8N_API_KEY,
-  },
-});
+const apiClient = createApiClient(process.env.N8N_API_URL, process.env.N8N_API_KEY);
 
 /**
  * Attempts to fetch a workflow by its ID
@@ -39,7 +35,8 @@ const apiClient = axios.create({
 async function fetchWorkflowById(id) {
   try {
     const response = await apiClient.get(`/workflows/${id}`);
-    return response.data;
+    const { data } = response;
+    return data?.data ?? data;
   } catch (error) {
     if (error.response?.status === 404) {
       return null;
@@ -55,7 +52,14 @@ async function fetchWorkflowById(id) {
 async function fetchAllWorkflows() {
   try {
     const response = await apiClient.get('/workflows');
-    return response.data.data;
+    const { data } = response;
+    const workflows = data?.data ?? data;
+
+    if (!Array.isArray(workflows)) {
+      throw new Error('Unexpected workflows response format');
+    }
+
+    return workflows;
   } catch (error) {
     console.error('Error fetching workflows:', error.message);
     if (error.response) {
@@ -90,8 +94,11 @@ async function executeWorkflow(id, workflow) {
 
     if (webhookPath) {
       // Extract base URL from N8N_API_URL
-      const baseUrl = process.env.N8N_API_URL.split('/api/')[0];
-      const webhookUrl = `${baseUrl}/webhook/${webhookPath}`;
+      const webhookBaseUrl = resolveApiBaseUrl(process.env.N8N_API_URL).replace(
+        /\/api(?:\/.*)?$/,
+        ''
+      );
+      const webhookUrl = `${webhookBaseUrl}/webhook/${webhookPath}`;
 
       console.log('Activating workflow...');
       await apiClient.post(`/workflows/${id}/activate`);
@@ -140,6 +147,10 @@ async function executeWorkflowByIdentifier(identifier) {
     // First try to fetch by ID directly
     let workflow = await fetchWorkflowById(identifier);
 
+    if (workflow && typeof workflow !== 'object') {
+      workflow = null;
+    }
+
     // If not found by ID, try to find by name or slugified name
     if (!workflow) {
       console.log('Identifier not found as ID, searching by name...');
@@ -180,6 +191,11 @@ async function executeWorkflowByIdentifier(identifier) {
       }
     }
 
+    if (!workflow?.name) {
+      console.error('Workflow data is missing the name field.');
+      process.exit(1);
+    }
+
     console.log(`Found workflow: "${workflow.name}" (ID: ${workflow.id})`);
 
     // Execute the workflow
@@ -191,6 +207,12 @@ async function executeWorkflowByIdentifier(identifier) {
     }
   } catch (error) {
     console.error('Error:', error.message);
+    if (error.code) {
+      console.error('Error code:', error.code);
+    }
+    if (error.response) {
+      console.error('API response:', error.response.data);
+    }
     process.exit(1);
   }
 }

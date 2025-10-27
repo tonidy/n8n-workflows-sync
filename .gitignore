@@ -8,6 +8,7 @@ yarn-error.log*
 .env
 .env.*
 !.env.sample
+.envrc
 
 # OS specific files
 .DS_Store
@@ -20,7 +21,7 @@ Thumbs.db
 
 # IDE specific files
 .idea/
-.vscode/*
+.vscode/
 !.vscode/settings.json
 *.swp
 *.swo
@@ -31,3 +32,6 @@ Thumbs.db
 dist/
 build/
 coverage/
+
+workflows/
+!workflows/test-workflow-as-code

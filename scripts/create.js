@@ -3,8 +3,8 @@
 import path from 'path';
 import fs from 'fs-extra';
 import slugify from 'slugify';
-import axios from 'axios';
 import dotenv from 'dotenv';
+import { createApiClient } from './utils/api.js';
 
 // Load environment variables from .env file
 dotenv.config();
@@ -24,12 +24,7 @@ if (!workflowName) {
 }
 
 // Set up API client with auth header
-const apiClient = axios.create({
-  baseURL: process.env.N8N_API_URL,
-  headers: {
-    'X-N8N-API-KEY': process.env.N8N_API_KEY,
-  },
-});
+const apiClient = createApiClient(process.env.N8N_API_URL, process.env.N8N_API_KEY);
 
 /**
  * Creates a new workflow in n8n
@@ -48,8 +43,11 @@ async function createWorkflowInN8n(workflowData) {
     };
 
     const response = await apiClient.post('/workflows', requestBody);
-    console.log('n8n API Response:', JSON.stringify(response.data, null, 2));
-    return response.data;
+    const { data } = response;
+    const workflow = data?.data ?? data;
+
+    console.log('n8n API Response:', JSON.stringify(workflow, null, 2));
+    return workflow;
   } catch (error) {
     console.error('Error creating workflow in n8n:', error.message);
     if (error.response) {
