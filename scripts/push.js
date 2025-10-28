@@ -15,11 +15,43 @@ if (!process.env.N8N_API_URL || !process.env.N8N_API_KEY) {
   process.exit(1);
 }
 
-// Get workflow name from command line arguments
-const workflowName = process.argv[2];
-if (!workflowName) {
+// Parse command line arguments (supports "all" and optional flags)
+const args = process.argv.slice(2);
+if (!args.length) {
+  console.error('Error: Workflow target (name, ID, or "all") argument is required');
+  console.log('Usage: npm run push <workflow-name-or-id> [--dry-run]');
+  console.log('       npm run push -- all [--dry-run|--apply]');
+  process.exit(1);
+}
+
+const [workflowTarget, ...flags] = args;
+const supportedFlags = new Set(['--apply', '--dry-run']);
+const unknownFlags = flags.filter(flag => !supportedFlags.has(flag));
+
+if (unknownFlags.length) {
+  console.error(`Error: Unknown flag${unknownFlags.length > 1 ? 's' : ''} ${unknownFlags.join(', ')}`);
+  console.log('Supported flags: --dry-run, --apply');
+  process.exit(1);
+}
+
+const hasApplyFlag = flags.includes('--apply');
+const hasDryRunFlag = flags.includes('--dry-run');
+
+if (hasApplyFlag && hasDryRunFlag) {
+  console.error('Error: --apply and --dry-run cannot be used together');
+  process.exit(1);
+}
+
+const targetingAll = workflowTarget.toLowerCase() === 'all';
+const defaultDryRun = true;
+const dryRun = hasDryRunFlag ? true : hasApplyFlag ? false : defaultDryRun;
+
+if (dryRun && !hasDryRunFlag) {
+  console.log('Running in dry-run mode (use "--apply" to push workflows).');
+}
+
+if (!targetingAll && !workflowTarget) {
   console.error('Error: Workflow name argument is required');
-  console.log('Usage: npm run push <workflow-name>');
   process.exit(1);
 }
 
@@ -176,25 +208,36 @@ async function updateWorkflowFile(filePath, workflowData) {
 }
 
 /**
- * Main function to push a workflow to n8n
- * @param {string} name The name of the workflow to push
+ * Pushes a workflow folder to n8n
+ * @param {string} folderName The slugified workflow folder name
+ * @param {Object} options Additional options
+ * @param {boolean} options.dryRun When true, only logs the intended action
+ * @param {string} [options.displayName] The original workflow name (for error messaging)
  */
-async function pushWorkflow(name) {
+async function pushWorkflowByFolder(folderName, { dryRun = false, displayName } = {}) {
   try {
-    // Create folder name from the workflow name
-    const folderName = slugify(name, { lower: true });
     const folderPath = path.join(process.cwd(), 'workflows', folderName);
     const filePath = path.join(folderPath, 'workflow.json');
 
     // Check if the workflow folder exists
     const folderExists = await fs.pathExists(folderPath);
     if (!folderExists) {
-      console.error(`Error: Workflow folder "${folderName}" not found`);
+      const label = displayName ? `"${displayName}" (folder "${folderName}")` : `"${folderName}"`;
+      console.error(`Error: Workflow folder ${label} not found`);
       process.exit(1);
     }
 
     // Read workflow data from file
     const workflowData = await fs.readJson(filePath);
+
+    if (dryRun) {
+      const action = workflowData.id ? 'update' : 'create';
+      const idInfo = workflowData.id ? ` (ID: ${workflowData.id})` : '';
+      console.log(
+        `[dry-run] Would ${action} workflow: "${workflowData.name ?? displayName ?? folderName}"${idInfo}`
+      );
+      return;
+    }
 
     // Backup workflow before pushing
     await backupWorkflow(workflowData, folderPath);
@@ -224,5 +267,125 @@ async function pushWorkflow(name) {
   }
 }
 
-// Execute the push function with the workflow name
-pushWorkflow(workflowName);
+/**
+ * Resolves the workflow folder for a given target (name, slug, or ID)
+ * @param {string} target The requested workflow target
+ * @returns {Promise<{ folderName: string, displayName?: string }>}
+ */
+async function resolveWorkflowFolder(target) {
+  const workflowsDir = path.join(process.cwd(), 'workflows');
+
+  const slugTarget = slugify(target, { lower: true });
+  const directPath = path.join(workflowsDir, target);
+  const slugPath = path.join(workflowsDir, slugTarget);
+
+  if (await fs.pathExists(directPath)) {
+    const stats = await fs.stat(directPath);
+    if (stats.isDirectory()) {
+      return { folderName: target };
+    }
+  }
+
+  if (target !== slugTarget && (await fs.pathExists(slugPath))) {
+    const stats = await fs.stat(slugPath);
+    if (stats.isDirectory()) {
+      return { folderName: slugTarget, displayName: target };
+    }
+  }
+
+  // Look up by workflow ID
+  const entries = await fs
+    .readdir(workflowsDir, { withFileTypes: true })
+    .catch(error => {
+      if (error.code === 'ENOENT') {
+        console.error('Error: Workflows directory not found.');
+        process.exit(1);
+      }
+      throw error;
+    });
+
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+
+    const folderName = entry.name;
+    const filePath = path.join(workflowsDir, folderName, 'workflow.json');
+
+    try {
+      const workflowData = await fs.readJson(filePath);
+      if (workflowData?.id === target) {
+        return { folderName, displayName: workflowData.name ?? undefined };
+      }
+    } catch {
+      // Ignore invalid/missing workflow.json files during resolution
+    }
+  }
+
+  console.error(
+    `Error: Workflow folder "${target}" (folder "${slugTarget}") not found and no workflow with ID "${target}" exists.`
+  );
+  process.exit(1);
+}
+
+/**
+ * Pushes a workflow by target (name, slug, or ID)
+ * @param {string} target The workflow identifier provided by the user
+ * @param {Object} options Additional options
+ */
+async function pushWorkflowByTarget(target, options = {}) {
+  const { folderName, displayName } = await resolveWorkflowFolder(target);
+  await pushWorkflowByFolder(folderName, { ...options, displayName });
+}
+
+/**
+ * Pushes every workflow found in the local workflows directory
+ * @param {Object} options Additional options
+ * @param {boolean} options.dryRun When true, only logs intended actions
+ */
+async function pushAllWorkflows({ dryRun = false } = {}) {
+  try {
+    const workflowsDir = path.join(process.cwd(), 'workflows');
+
+    const entries = await fs.readdir(workflowsDir, { withFileTypes: true }).catch(error => {
+      if (error.code === 'ENOENT') {
+        console.error('Error: Workflows directory not found.');
+        process.exit(1);
+      }
+      throw error;
+    });
+
+    const workflowFolders = entries.filter(entry => entry.isDirectory()).map(entry => entry.name);
+
+    if (!workflowFolders.length) {
+      console.log('No workflows found to push.');
+      return;
+    }
+
+    if (dryRun) {
+      console.log('Dry-run enabled: Will not push updates to n8n.');
+    }
+
+    let processed = 0;
+    for (const folderName of workflowFolders) {
+      console.log(`\nProcessing workflow folder: ${folderName}`);
+      await pushWorkflowByFolder(folderName, { dryRun });
+      processed += 1;
+    }
+
+    console.log(
+      `\nProcessed ${processed} workflow${processed === 1 ? '' : 's'}${dryRun ? ' (dry-run)' : ''}.`
+    );
+    if (dryRun) {
+      console.log('Running in dry-run mode (use "--apply" to push workflows).');
+    }
+  } catch (error) {
+    console.error('Error pushing workflows:', error.message);
+    process.exit(1);
+  }
+}
+
+// Execute the appropriate push command based on the target
+if (targetingAll) {
+  pushAllWorkflows({ dryRun });
+} else {
+  pushWorkflowByTarget(workflowTarget, { dryRun });
+}

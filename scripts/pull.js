@@ -15,11 +15,12 @@ if (!process.env.N8N_API_URL || !process.env.N8N_API_KEY) {
   process.exit(1);
 }
 
-// Get workflow identifier from command line arguments (can be ID or name)
+// Get workflow identifier from command line arguments (can be ID/name or the keyword "all")
 const workflowIdentifier = process.argv[2];
 if (!workflowIdentifier) {
-  console.error('Error: Workflow identifier (ID or name) argument is required');
+  console.error('Error: Workflow identifier (ID, name, or "all") argument is required');
   console.log('Usage: npm run pull <workflow-id-or-name>');
+  console.log('       npm run pull all');
   process.exit(1);
 }
 
@@ -155,11 +156,52 @@ async function saveWorkflow(workflow, name) {
 }
 
 /**
+ * Pull and save all workflows from n8n
+ */
+async function pullAllWorkflows() {
+  try {
+    console.log('Fetching all workflows...');
+    const workflows = await fetchAllWorkflows();
+
+    if (!workflows.length) {
+      console.log('No workflows found to pull.');
+      return;
+    }
+
+    for (const workflow of workflows) {
+      if (!workflow?.name) {
+        console.warn(`Skipping workflow without a name (ID: ${workflow?.id ?? 'unknown'})`);
+        continue;
+      }
+
+      console.log(`Pulling workflow: "${workflow.name}" (ID: ${workflow.id})`);
+      await saveWorkflow(workflow, workflow.name);
+    }
+
+    console.log(`Pulled ${workflows.length} workflow${workflows.length === 1 ? '' : 's'}.`);
+  } catch (error) {
+    console.error('Error pulling all workflows:', error.message);
+    if (error.code) {
+      console.error('Error code:', error.code);
+    }
+    if (error.response) {
+      console.error('API response:', error.response.data);
+    }
+    process.exit(1);
+  }
+}
+
+/**
  * Main function to pull a workflow by ID or name
- * @param {string} identifier The workflow ID or name to pull
+ * @param {string} identifier The workflow ID, name, or keyword "all" to pull
  */
 async function pullWorkflow(identifier) {
   try {
+    if (identifier.toLowerCase() === 'all') {
+      await pullAllWorkflows();
+      return;
+    }
+
     console.log(`Looking up workflow with identifier: "${identifier}"...`);
 
     // First try to fetch by ID
