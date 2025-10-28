@@ -1,6 +1,8 @@
-# n8n Workflows as Code
+# N8N Workflows Sync
 
 This project helps manage n8n workflows as code, allowing version control and collaborative workflow management through Git. It provides scripts to pull workflows from your n8n instance and store them as JSON files.
+
+This project is a hard fork of https://github.com/mfyz/n8n-workflows-as-code. Upstream updates, new features, and any necessary code changes will likely be tracked and pulled in here when they land.
 
 ## Setup
 
@@ -22,50 +24,49 @@ This project helps manage n8n workflows as code, allowing version control and co
 
 ## Available Scripts
 
-### Pull Workflow
+### Pull Workflows
 
-Pulls a specific workflow from your n8n instance and saves it as JSON in the workflows directory.
-
-```bash
-npm run pull <workflow-name>
-```
-
-#### Features:
-
-- Creates a directory for each workflow using a slugified version of the workflow name
-- Saves the workflow as `workflow.json` in its dedicated directory
-- Case-insensitive workflow name matching
-- Prevents overwriting existing workflow files
-- Shows available workflows if the specified workflow is not found
-- Optionally creates backups when enabled in .env configuration
-
-#### Example:
+Pull down one workflow (by ID, name, or slug) or every workflow from your n8n instance.
 
 ```bash
-npm run pull "My Workflow"
+npm run pull -- <workflow-id-or-name>
+npm run pull -- all
 ```
 
-This will:
+- Tries the identifier as an ID first, then falls back to case-insensitive/slug matches
+- `all` pulls every workflow available via the API
+- Creates/updates `workflows/<slug>/workflow.json` for each workflow
+- Keeps optional backups (see below) before overwriting local files
+- Shows the list of remote workflows when the target cannot be resolved
 
-1. Connect to your n8n instance
-2. Find the workflow named "My Workflow"
-3. Create a directory `workflows/my-workflow/`
-4. Save the workflow as `workflows/my-workflow/workflow.json`
-5. If backup is enabled, create a backup in the workflow's `backups` folder
+### Push Workflows
 
-### Push Workflow
-
-Pushes a workflow from your local files to your n8n instance.
+Publish local workflow definitions back to n8n.
 
 ```bash
-npm run push <workflow-name>
+npm run push -- <workflow-name-or-id> [--dry-run|--apply]
+npm run push -- all [--dry-run|--apply]
 ```
 
-#### Features:
+- Accepts a folder name, display name, slug, or stored workflow ID
+- Resolves the correct folder under `workflows/` automatically
+- Defaults to dry-run mode; use `--apply` to actually push changes
+- Uses `--dry-run` to explicitly preview without modifying n8n
+- Cleans the payload to match the API schema and updates local `workflow.json` with the response
+- Creates optional backups before pushing when enabled
 
-- Updates an existing workflow or creates a new one if it doesn't exist
-- Handles the cleaning of workflow data for API compatibility
-- Optionally creates backups before pushing when enabled in .env configuration
+### Execute Workflow
+
+Trigger a workflow directly from the command line.
+
+```bash
+npm run execute -- <workflow-identifier>
+```
+
+- Looks up the workflow by ID, name, slug, or local `workflow.json`
+- Automatically activates webhook-based workflows and calls their webhook URL
+- Falls back to triggering manual workflows via the API
+- Prints the execution result when available
 
 ## Workflow Backup System
 
@@ -73,10 +74,10 @@ This project includes an automatic backup system for workflows during push and p
 
 ### How Backups Work
 
-- When enabled, the system creates a `backups` folder inside each workflow's directory
-- Each backup is versioned with an incremental number stored in `backup_version.json`
-- Pull operations create backups named `workflow_backup_v<NUMBER>_PULL.json`
-- Push operations create backups named `workflow_backup_v<NUMBER>_PUSH.json`
+- When enabled, each workflow folder gets a `backups/` directory
+- A `backups.json` manifest keeps the version history and timestamps
+- Pull operations create files named `workflow_backup_v<NUMBER>_PULL.json`
+- Push operations create files named `workflow_backup_v<NUMBER>_PUSH.json`
 
 ### Enabling Backups
 
@@ -95,11 +96,12 @@ BACKUP_WORKFLOWS_ON_PUSH=true
 │   ├── workflow-name/         # Each workflow in its own directory
 │   │   ├── workflow.json      # The workflow definition file
 │   │   └── backups/           # Backup storage directory (when enabled)
-│   │       ├── backup_version.json
+│   │       ├── backups.json   # Manifest of stored versions
 │   │       ├── workflow_backup_v1_PULL.json
 │   │       └── workflow_backup_v2_PUSH.json
 ├── scripts/                   # Automation scripts
-│   ├── pull.js                # Script to pull workflows from n8n
-│   └── push.js                # Script to push workflows to n8n
+│   ├── pull.js                # Pull workflows from n8n
+│   ├── push.js                # Push workflows to n8n
+│   └── execute.js             # Run workflows directly against n8n
 └── .env                       # Environment variables
 ```
